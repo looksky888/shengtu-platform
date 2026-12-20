@@ -104,6 +104,17 @@ func (s *ImageService) OpenImage(ctx context.Context, access ImageFileAccess) (i
 	return file, mime.TypeByExtension(filepath.Ext(access.Path)), nil
 }
 
+// OpenThumbnail returns one already-authorized remote thumbnail as a streaming reader.
+func (s *ImageService) OpenThumbnail(ctx context.Context, access ImageFileAccess) (io.ReadCloser, string, error) {
+	if access.Remote {
+		if s == nil || s.media == nil {
+			return nil, "", errors.New("远程媒体未初始化")
+		}
+		return s.media.OpenThumbnail(ctx, access.Asset)
+	}
+	return s.OpenImage(ctx, access)
+}
+
 type imageFileRef struct {
 	rel  string
 	path string

@@ -30,10 +30,11 @@ const (
 var markdownImageURLPattern = regexp.MustCompile(`(!\[[^\]]*\]\()([^)\s]+)(\))`)
 
 type imageSigningAuth struct {
-	identity    service.Identity
-	hasIdentity bool
-	tracker     *protocol.GeneratedImageTracker
-	requestHost string
+	identity             service.Identity
+	hasIdentity          bool
+	tracker              *protocol.GeneratedImageTracker
+	requestHost          string
+	alignToRequestOrigin string
 }
 
 func (a *App) imageURLSigningKey() []byte {
@@ -271,9 +272,28 @@ func (a *App) canSignImageRel(rel string, auth imageSigningAuth) bool {
 	return err == nil
 }
 
-func (a *App) signParsedURLWithRel(rawURL string, parsed *url.URL, rel string, ttl time.Duration) string {
+func alignParsedManagedURLOrigin(parsed *url.URL, targetOrigin string) bool {
+	if parsed == nil || parsed.Host == "" || strings.TrimSpace(targetOrigin) == "" {
+		return false
+	}
+	targetParsed, err := url.Parse(strings.TrimSpace(targetOrigin))
+	if err != nil || targetParsed.Host == "" || targetParsed.Scheme == "" {
+		return false
+	}
+	if strings.EqualFold(parsed.Host, targetParsed.Host) && strings.EqualFold(parsed.Scheme, targetParsed.Scheme) {
+		return false
+	}
+	parsed.Scheme = targetParsed.Scheme
+	parsed.Host = targetParsed.Host
+	return true
+}
+
+func (a *App) signParsedURLWithRel(rawURL string, parsed *url.URL, rel string, ttl time.Duration, forceSerialize bool) string {
 	query := parsed.Query()
 	if query.Get("sig") != "" && query.Get("exp") != "" {
+		if forceSerialize {
+			return parsed.String()
+		}
 		return rawURL
 	}
 	if ttl <= 0 {
@@ -295,7 +315,8 @@ func (a *App) signManagedImageURLWithAuth(rawURL string, ttl time.Duration, auth
 	if !a.isManagedURLOrigin(parsed, rel, auth) || !a.canSignImageRel(rel, auth) {
 		return rawURL
 	}
-	return a.signParsedURLWithRel(rawURL, parsed, rel, ttl)
+	rewroteOrigin := alignParsedManagedURLOrigin(parsed, auth.alignToRequestOrigin)
+	return a.signParsedURLWithRel(rawURL, parsed, rel, ttl, rewroteOrigin)
 }
 
 func (a *App) signManagedThumbnailURLWithAuth(rawURL string, ttl time.Duration, auth imageSigningAuth) string {
@@ -306,7 +327,8 @@ func (a *App) signManagedThumbnailURLWithAuth(rawURL string, ttl time.Duration, 
 	if !a.isManagedURLOrigin(parsed, sourceRel, auth) || !a.canSignImageRel(sourceRel, auth) {
 		return rawURL
 	}
-	return a.signParsedURLWithRel(rawURL, parsed, sourceRel, ttl)
+	rewroteOrigin := alignParsedManagedURLOrigin(parsed, auth.alignToRequestOrigin)
+	return a.signParsedURLWithRel(rawURL, parsed, sourceRel, ttl, rewroteOrigin)
 }
 
 func (a *App) signManagedImageURL(rawURL string, ttl time.Duration) string {
@@ -427,6 +449,7 @@ func (a *App) signImageItemURLs(r *http.Request, identity service.Identity, item
 	}
 	if r != nil {
 		auth.requestHost = strings.TrimSpace(r.Host)
+		auth.alignToRequestOrigin = a.resolveBrowserImageBaseURL(r)
 	}
 	if rawURL := util.Clean(item["url"]); rawURL != "" {
 		item["url"] = a.signManagedImageURLWithAuth(rawURL, defaultSignedImageURLTTL, auth)
@@ -460,6 +483,7 @@ func (a *App) signImageTaskPublic(r *http.Request, identity service.Identity, ta
 	}
 	if r != nil {
 		auth.requestHost = strings.TrimSpace(r.Host)
+		auth.alignToRequestOrigin = a.resolveBrowserImageBaseURL(r)
 	}
 	task.Data = a.cloneAndSignTaskData(task.Data, auth)
 	return task

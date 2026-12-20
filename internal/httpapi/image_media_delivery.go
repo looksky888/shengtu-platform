@@ -155,6 +155,40 @@ func (a *App) handleImageThumbnail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if access.Remote {
+		if imageInlineProxyRequested(r) {
+			if r.Method == http.MethodHead {
+				if access.Asset.Status != "ready" && access.Asset.Status != "pending" {
+					http.NotFound(w, r)
+					return
+				}
+				contentType := access.Asset.ContentType
+				if access.Asset.ThumbnailKey != "" {
+					contentType = "image/jpeg"
+				}
+				w.Header().Set("Cache-Control", imageThumbnailCacheControl)
+				if contentType != "" {
+					w.Header().Set("Content-Type", contentType)
+				}
+				w.Header().Set("X-Accel-Buffering", "no")
+				w.WriteHeader(http.StatusOK)
+				return
+			}
+			reader, contentType, err := a.images.OpenThumbnail(r.Context(), access)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			defer reader.Close()
+			w.Header().Set("Cache-Control", imageThumbnailCacheControl)
+			if contentType != "" {
+				w.Header().Set("Content-Type", contentType)
+			}
+			w.Header().Set("X-Accel-Buffering", "no")
+			if _, err := io.Copy(w, reader); err != nil && a.logger != nil {
+				a.logger.Warning("stream remote thumbnail inline failed", "path", thumbnailRel, "error", err.Error())
+			}
+			return
+		}
 		delivery, err := a.images.Delivery(r.Context(), access, service.MediaDeliveryOptions{Thumbnail: true, Method: r.Method})
 		if err != nil {
 			http.NotFound(w, r)

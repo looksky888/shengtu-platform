@@ -349,6 +349,39 @@ func (m *MediaLibrary) Open(ctx context.Context, asset storage.MediaAssetRecord)
 	return reader, asset.ContentType, nil
 }
 
+// OpenThumbnail returns a streaming reader for one media thumbnail, falling back
+// to the original object when no separate thumbnail object is available.
+func (m *MediaLibrary) OpenThumbnail(ctx context.Context, asset storage.MediaAssetRecord) (io.ReadCloser, string, error) {
+	if m == nil {
+		return nil, "", errors.New("媒体库未初始化")
+	}
+	if asset.Status == mediaStatusPending {
+		if asset.ThumbnailKey != "" {
+			if file, err := os.Open(m.spoolPath(asset.ID, "thumbnail")); err == nil {
+				return file, "image/jpeg", nil
+			}
+		}
+		file, err := os.Open(m.spoolPath(asset.ID, "original"))
+		if err != nil {
+			return nil, "", errors.New("媒体正在等待上传")
+		}
+		return file, asset.ContentType, nil
+	}
+	if asset.Status != mediaStatusReady {
+		return nil, "", errors.New("媒体暂不可用")
+	}
+	if asset.ThumbnailKey != "" {
+		if reader, err := m.objects.Get(ctx, asset.ThumbnailKey); err == nil {
+			return reader, "image/jpeg", nil
+		}
+	}
+	reader, err := m.objects.Get(ctx, asset.ObjectKey)
+	if err != nil {
+		return nil, "", err
+	}
+	return reader, asset.ContentType, nil
+}
+
 func MediaDownloadDisposition(assetPath string) string {
 	name := path.Base(filepath.ToSlash(strings.TrimSpace(assetPath)))
 	if name == "" || name == "." || name == "/" {

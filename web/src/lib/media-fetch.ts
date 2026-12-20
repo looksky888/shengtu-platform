@@ -1,4 +1,9 @@
 import webConfig from "@/constants/common-env";
+import {
+  isRelativeMediaUrl,
+  resolveMediaRequestUrl,
+  rewriteSameOriginManagedMediaSrc,
+} from "@/lib/media-url-normalize";
 import { getStoredSessionToken } from "@/store/auth";
 
 function getConfiguredApiBase(): string {
@@ -24,75 +29,26 @@ function getTrustedOrigins(): {
   return { apiBase, windowOrigin, apiOrigin };
 }
 
-function isRelativeUrl(value: string): boolean {
-  return !/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(value) && !value.startsWith("//");
-}
-
 export function resolveRequestUrl(rawUrl: string): string {
-  const trimmed = String(rawUrl || "").trim();
-  if (!trimmed) return "";
-  if (/^(data|blob):/i.test(trimmed) || !isRelativeUrl(trimmed)) {
-    return trimmed;
-  }
-  const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-  const apiBase = getConfiguredApiBase();
-  return apiBase ? `${apiBase}${normalizedPath}` : normalizedPath;
+  return resolveMediaRequestUrl(rawUrl, getConfiguredApiBase());
 }
 
 /**
- * Rewrites same-origin or configured-API `/images/...` URLs to append `?proxy=1`
- * so the Go server streams remote R2 bytes inline from the same origin without
- * a cross-origin 302 redirect. Leaves `data:`, `blob:`, non-`/images/` paths,
- * and third-party URLs untouched.
+ * Rewrites same-origin, configured-API, or known stale-domain `/images/...` and
+ * `/image-thumbnails/...` URLs to append `?proxy=1` on the active origin so the
+ * Go server streams remote R2 bytes inline without a cross-origin 302 redirect
+ * or dead-domain DNS failure. Leaves `data:`, `blob:`, non-managed paths, and
+ * third-party URLs untouched.
  */
 export function buildSameOriginImageProxySrc(rawUrl: string): string {
-  const trimmed = String(rawUrl || "").trim();
-  if (!trimmed || /^(data|blob):/i.test(trimmed)) {
-    return trimmed;
-  }
-
-  const { apiBase, windowOrigin, apiOrigin } = getTrustedOrigins();
-  const fallbackBase = windowOrigin || apiOrigin || "http://localhost";
-
-  try {
-    if (isRelativeUrl(trimmed)) {
-      const normalizedPath = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
-      const parsed = new URL(normalizedPath, fallbackBase);
-      if (!parsed.pathname.startsWith("/images/")) {
-        return trimmed;
-      }
-      parsed.searchParams.set("proxy", "1");
-      return resolveRequestUrl(
-        `${parsed.pathname}${parsed.search}${parsed.hash}`,
-      );
-    }
-
-    const parsed = new URL(trimmed, fallbackBase);
-    const matchesTrustedOrigin = Boolean(
-      (windowOrigin && parsed.origin === windowOrigin) ||
-        (apiOrigin && parsed.origin === apiOrigin),
-    );
-    if (!matchesTrustedOrigin || !parsed.pathname.startsWith("/images/")) {
-      return trimmed;
-    }
-
-    parsed.searchParams.set("proxy", "1");
-    if (apiBase) {
-      return resolveRequestUrl(
-        `${parsed.pathname}${parsed.search}${parsed.hash}`,
-      );
-    }
-    return parsed.toString();
-  } catch {
-    return trimmed;
-  }
+  return rewriteSameOriginManagedMediaSrc(rawUrl, getTrustedOrigins());
 }
 
 function isTrustedMediaTarget(targetUrl: string): boolean {
   if (!targetUrl || /^(data|blob):/i.test(targetUrl)) {
     return false;
   }
-  if (isRelativeUrl(targetUrl)) {
+  if (isRelativeMediaUrl(targetUrl)) {
     return true;
   }
   const { windowOrigin, apiOrigin } = getTrustedOrigins();

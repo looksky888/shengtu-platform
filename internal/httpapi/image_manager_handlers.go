@@ -29,7 +29,7 @@ func (a *App) handleImages(w http.ResponseWriter, r *http.Request) {
 			util.WriteError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		payload, err := a.images.ListImagesQuery(a.resolveImageBaseURL(r), service.ImageListQuery{
+		payload, err := a.images.ListImagesQuery(a.resolveBrowserImageBaseURL(r), service.ImageListQuery{
 			StartDate:    strings.TrimSpace(q.Get("start_date")),
 			EndDate:      strings.TrimSpace(q.Get("end_date")),
 			Scope:        scope,

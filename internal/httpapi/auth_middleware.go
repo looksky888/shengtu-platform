@@ -5,6 +5,7 @@ import (
 	"chatgpt2api/internal/util"
 	"context"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -210,6 +211,33 @@ func (a *App) resolveImageBaseURL(r *http.Request) string {
 		return base
 	}
 	return requestOriginFromRequest(r)
+}
+
+// resolveBrowserImageBaseURL keeps browser gallery and Studio task URLs bound to
+// the active request Host when it differs from a stale or different configured
+// CHATGPT2API_BASE_URL (for example, visiting via backup IP:port when a domain
+// is unreachable), while preserving configured scheme/subpath on matching hosts.
+func (a *App) resolveBrowserImageBaseURL(r *http.Request) string {
+	reqOrigin := requestOriginFromRequest(r)
+	if a == nil || a.config == nil {
+		return reqOrigin
+	}
+	configured := strings.TrimSpace(a.config.BaseURL())
+	if configured == "" {
+		return reqOrigin
+	}
+	if reqOrigin == "" {
+		return configured
+	}
+	reqParsed, reqErr := url.Parse(reqOrigin)
+	cfgParsed, cfgErr := url.Parse(configured)
+	if reqErr == nil && cfgErr == nil && reqParsed.Host != "" && cfgParsed.Host != "" {
+		if strings.EqualFold(reqParsed.Host, cfgParsed.Host) {
+			return configured
+		}
+		return strings.TrimRight(reqOrigin, "/") + baseURLPathPrefix(configured)
+	}
+	return reqOrigin
 }
 
 func requestOriginFromRequest(r *http.Request) string {

@@ -167,3 +167,83 @@ func TestRemoteMediaRedirectIsNotCached(t *testing.T) {
 		t.Fatalf("Cache-Control = %q, want %q", got, remoteMediaCacheControl)
 	}
 }
+
+func TestImageListAlignsOriginWhenBaseURLHostDiffersFromRequestHost(t *testing.T) {
+	t.Setenv("CHATGPT2API_BASE_URL", "https://www.shengtu.xyz")
+	app := newTestApp(t)
+	defer app.Close()
+
+	owner := service.AuthOwner{ID: "user:qi", Name: "柒", Provider: service.AuthProviderLocal}
+	_, userKey, err := app.auth.CreateAPIKey(service.AuthRoleUser, "柒", owner)
+	if err != nil {
+		t.Fatalf("CreateAPIKey error = %v", err)
+	}
+
+	rel := "2026/12/13/740909cf-6847-4520-a435-5196976cb8b8.png"
+	imagePath := filepath.Join(app.config.ImagesDir(), filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(imagePath), 0o755); err != nil {
+		t.Fatalf("mkdir image dir: %v", err)
+	}
+	if err := writeHTTPTestPNG(imagePath); err != nil {
+		t.Fatalf("write image: %v", err)
+	}
+	app.images.RecordGeneratedImages([]string{rel}, owner.ID, owner.Name, service.ImageVisibilityPrivate)
+
+	// Access via backup IP:port while CHATGPT2API_BASE_URL points to dead domain.
+	req := httptest.NewRequest(http.MethodGet, "http://38.58.59.217:13004/api/images?scope=mine", nil)
+	req.Host = "38.58.59.217:13004"
+	req.Header.Set("Authorization", "Bearer "+userKey)
+	res := httptest.NewRecorder()
+	app.Handler().ServeHTTP(res, req)
+	if res.Code != http.StatusOK {
+		t.Fatalf("/api/images status = %d body = %s", res.Code, res.Body.String())
+	}
+
+	var list map[string]any
+	if err := json.Unmarshal(res.Body.Bytes(), &list); err != nil {
+		t.Fatalf("unmarshal /api/images: %v", err)
+	}
+	items := logItems(list)
+	if len(items) != 1 {
+		t.Fatalf("expected 1 item, got %#v", list)
+	}
+	imgURL, _ := items[0]["url"].(string)
+	thumbURL, _ := items[0]["thumbnail_url"].(string)
+	if !strings.HasPrefix(imgURL, "http://38.58.59.217:13004/images/") {
+		t.Fatalf("imgURL = %q, want http://38.58.59.217:13004/images/...", imgURL)
+	}
+	if !strings.HasPrefix(thumbURL, "http://38.58.59.217:13004/image-thumbnails/") {
+		t.Fatalf("thumbURL = %q, want http://38.58.59.217:13004/image-thumbnails/...", thumbURL)
+	}
+
+	// Signed thumbnail URL must load anonymously (browser <img> tag without Bearer header).
+	parsedThumb, err := url.Parse(thumbURL)
+	if err != nil {
+		t.Fatalf("parse thumbURL: %v", err)
+	}
+	thumbReq := httptest.NewRequest(http.MethodGet, parsedThumb.RequestURI()+"&proxy=1", nil)
+	thumbRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(thumbRes, thumbReq)
+	if thumbRes.Code != http.StatusOK {
+		t.Fatalf("signed thumbnail GET status = %d body = %s", thumbRes.Code, thumbRes.Body.String())
+	}
+
+	// Access via matching configured domain preserves https://www.shengtu.xyz.
+	domainReq := httptest.NewRequest(http.MethodGet, "http://www.shengtu.xyz/api/images?scope=mine", nil)
+	domainReq.Host = "www.shengtu.xyz"
+	domainReq.Header.Set("Authorization", "Bearer "+userKey)
+	domainRes := httptest.NewRecorder()
+	app.Handler().ServeHTTP(domainRes, domainReq)
+	if domainRes.Code != http.StatusOK {
+		t.Fatalf("domain /api/images status = %d", domainRes.Code)
+	}
+	var domainList map[string]any
+	if err := json.Unmarshal(domainRes.Body.Bytes(), &domainList); err != nil {
+		t.Fatalf("unmarshal domain /api/images: %v", err)
+	}
+	domainItems := logItems(domainList)
+	domainThumb, _ := domainItems[0]["thumbnail_url"].(string)
+	if !strings.HasPrefix(domainThumb, "https://www.shengtu.xyz/image-thumbnails/") {
+		t.Fatalf("domainThumb = %q, want https://www.shengtu.xyz/image-thumbnails/...", domainThumb)
+	}
+}

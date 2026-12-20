@@ -16,24 +16,20 @@ import {
 } from "@/app/image-manager/image-manager-utils";
 import type { ImageVisibility, ManagedImage } from "@/lib/api";
 import { copyText } from "@/lib/clipboard";
+import { formatDateTime } from "@/lib/datetime";
 import type { ImageGalleryView } from "@/lib/image-manager-cache";
 import { formatImageFileSize } from "@/lib/image-size";
 import { resolveImageExpiryBadge } from "@/lib/media-cloud-policy";
 import { buildSameOriginImageProxySrc } from "@/lib/media-fetch";
+import { resolveCopyableManagedMediaUrl } from "@/lib/media-url-normalize";
 import { cn } from "@/lib/utils";
 
 function resolveCopyableImageUrl(rawUrl: string): string {
-  const trimmed = (rawUrl || "").trim();
-  if (!trimmed) return "";
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  if (typeof window !== "undefined" && window.location?.origin) {
-    try {
-      return new URL(trimmed, window.location.origin).toString();
-    } catch {
-      return trimmed;
-    }
-  }
-  return trimmed;
+  const origin =
+    typeof window !== "undefined" && window.location?.origin
+      ? window.location.origin
+      : "";
+  return resolveCopyableManagedMediaUrl(rawUrl, origin);
 }
 
 async function copyImageUrl(rawUrl: string) {
@@ -233,7 +229,7 @@ export function ImageManagerImageCard({
       >
         <div className="text-left text-white drop-shadow-sm">
           <div className="text-[10px] font-bold tracking-wide">{getManagedImageFormatLabel(item)}</div>
-          <div className="mt-0.5 truncate text-[11px] text-white/90">{item.created_at}</div>
+          <div className="mt-0.5 truncate text-[11px] text-white/90">{formatDateTime(item.created_at, { withSeconds: true })}</div>
           {imageMeta ? <div className="mt-0.5 truncate text-[11px] text-white/90">{imageMeta}</div> : null}
         </div>
       </div>
